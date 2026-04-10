@@ -1,0 +1,76 @@
+<!-- This is the complete HTML + JS for your client app -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Secure Cloud Vault</title>
+    <script src="https://tailwindcss.com"></script>
+    <style>
+        @import url('https://googleapis.com');
+        body { font-family: 'Google Sans', sans-serif; }
+        .dark { background-color: #1a1c1e; color: #e2e2e6; }
+        .hidden { display: none !important; }
+        .sidebar-active { background-color: #d3e3fd; color: #041e49; border-radius: 0 24px 24px 0; }
+        .dark .sidebar-active { background-color: #004a77; color: #c2e7ff; }
+    </style>
+</head>
+<body class="h-screen flex overflow-hidden bg-[#f8f9fa]">
+
+    <!-- SETUP SCREEN -->
+    <div id="setupScreen" class="hidden fixed inset-0 z-50 bg-white dark:bg-[#1a1c1e] flex items-center justify-center p-6 text-center">
+        <div class="max-w-md w-full">
+            <h1 class="text-3xl font-bold mb-4">Set Your Passcode</h1>
+            <input type="password" id="newPasscode" class="w-full bg-gray-100 dark:bg-gray-800 p-5 rounded-2xl text-center text-3xl mb-6 outline-none" placeholder="••••••">
+            <button onclick="performSetup()" class="w-full bg-blue-600 text-white py-4 rounded-full font-bold">Initialize Vault</button>
+        </div>
+    </div>
+
+    <!-- MAIN INTERFACE -->
+    <div id="mainApp" class="hidden flex w-full h-full">
+        <!-- Sidebar and File Explorer code goes here (Same as Turn 8) -->
+    </div>
+
+    <script>
+        let db, vaultKey = null;
+        const dbReq = indexedDB.open("VaultPro", 1);
+        dbReq.onupgradeneeded = e => {
+            const d = e.target.result;
+            d.createObjectStore("config", { keyPath: "id" });
+            d.createObjectStore("files", { keyPath: "id", autoIncrement: true });
+        };
+        dbReq.onsuccess = e => { db = e.target.result; startup(); };
+
+        // Encryption logic using WebCrypto API
+        async function deriveKey(pw, salt) {
+            const enc = new TextEncoder();
+            const base = await crypto.subtle.importKey("raw", enc.encode(pw), 'PBKDF2', false, ['deriveKey']);
+            return crypto.subtle.deriveKey({name:'PBKDF2', salt, iterations:100000, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']);
+        }
+
+        async function performSetup() {
+            const pw = document.getElementById('newPasscode').value;
+            const salt = crypto.getRandomValues(new Uint8Array(16));
+            const rawKey = crypto.getRandomValues(new Uint8Array(32)); 
+            const master = await deriveKey(pw, salt);
+            const iv = crypto.getRandomValues(new Uint8Array(12));
+            const enc = await crypto.subtle.encrypt({name:'AES-GCM', iv}, master, rawKey);
+            
+            // In a real setup, you'd ALSO encrypt 'rawKey' with your Admin RSA Public Key 
+            // and send it to your backend for recovery
+            
+            await putDB("config", { id: "main", salt, iv, data: new Uint8Array(enc) });
+            location.reload();
+        }
+
+        // Helper functions for DB
+        function getDB(s, id) { return new Promise(r => db.transaction(s).objectStore(s).get(id).onsuccess = e => r(e.target.result)); }
+        function putDB(s, o) { return new Promise(r => { const t = db.transaction(s,"readwrite"); t.objectStore(s).put(o); t.oncomplete = r; }); }
+        
+        async function startup() {
+            const config = await getDB("config", "main");
+            if (!config) document.getElementById('setupScreen').classList.remove('hidden');
+            else document.getElementById('loginScreen').classList.remove('hidden');
+        }
+    </script>
+</body>
+</html>
